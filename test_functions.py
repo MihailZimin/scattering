@@ -1,6 +1,12 @@
 import numpy as np
 import matplotlib.pyplot as plt
 import refractiveindex as ri
+
+import scipy.integrate
+scipy.integrate.trapz = scipy.integrate.trapezoid
+import PyMieScatt as ps
+
+
 from coefficients import *
 from harmonics import *
 
@@ -26,16 +32,13 @@ def find_pi_and_tau_functions(n_max: int, theta: float):
     return pi_funcs, tau_funcs
 
 
-def plot_intensity_by_angle_theta(mie: Coefficients):
+def intensity_by_angle_theta(mie: Coefficients, show = True):
     coeffs_a, coeffs_b = mie.get_ab()
     nmax = mie.nmax_
-    thetas = np.linspace(0, 180, 80)
+    thetas = np.linspace(0, 180, 79)
 
-    pi_vals = np.zeros(nmax)
-    tau_vals = np.zeros(nmax)
-
-    s1 = np.zeros_like(thetas)
-    s2 = np.zeros_like(thetas)
+    s1 = np.zeros_like(thetas, dtype=complex)
+    s2 = np.zeros_like(thetas, dtype=complex)
 
     thetas_rad = np.radians(thetas)
 
@@ -47,18 +50,72 @@ def plot_intensity_by_angle_theta(mie: Coefficients):
         s1[i] = np.sum(coeff * (coeffs_a * pi_funcs[1:] + coeffs_b * tau_funcs[1:]))
         s2[i] = np.sum(coeff * (coeffs_b * pi_funcs[1:] + coeffs_a * tau_funcs[1:]))
 
-    fig, axes = plt.subplots(2, 1, figsize=(5, 8), subplot_kw={'projection': 'polar'}, layout='constrained')
+    if show:
+        fig, axes = plt.subplots(2, 1, figsize=(5, 8), subplot_kw={'projection': 'polar'}, layout='constrained')
 
-    axes[0].plot(thetas_rad, np.absolute(s1) ** 2, color='royalblue', linewidth=2, label='$|S_1|^2$')
-    axes[0].set_title('Перпендикулярная поляризация $|S_1|^2$', pad=15)
-    axes[0].grid(True, linestyle='--')
-    axes[0].set_thetalim(0, np.pi) 
+        axes[0].plot(thetas_rad, np.absolute(s1) ** 2, color='royalblue', linewidth=2, label='$|S_1|^2$')
+        axes[0].set_title('Перпендикулярная поляризация $|S_1|^2$', pad=15)
+        axes[0].grid(True, linestyle='--')
+        axes[0].set_thetalim(0, np.pi) 
 
-    axes[1].plot(thetas_rad, np.absolute(s2) ** 2, color='crimson', linewidth=2, label='$|S_2|^2$')
-    axes[1].set_title('Параллельная поляризация $|S_2|^2$', pad=15)
-    axes[1].grid(True, linestyle='--')
-    axes[1].set_thetalim(0, np.pi)
-    plt.show()
+        axes[1].plot(thetas_rad, np.absolute(s2) ** 2, color='crimson', linewidth=2, label='$|S_2|^2$')
+        axes[1].set_title('Параллельная поляризация $|S_2|^2$', pad=15)
+        axes[1].grid(True, linestyle='--')
+        axes[1].set_thetalim(0, np.pi)
+        plt.show()
+
+    return thetas_rad, np.absolute(s1) ** 2, np.absolute(s2) ** 2
+
+
+def intensity_by_angle_theta_pymiescatt(
+    wavelength,
+    radius_core,
+    m_core=100 + 100j,
+    plasma_thickness=0.0,
+    m_shell=None,
+    show=False
+):
+    d_core = 2 * radius_core
+    
+    step = 180.0 / 79.0
+
+    if plasma_thickness > 0 and m_shell is not None:
+        d_shell = 2 * (radius_core + plasma_thickness)
+        thetas_rad, SL, SR, _ = ps.CoreShellScatteringFunction(
+            mCore=m_core,
+            mShell=m_shell,
+            wavelength=wavelength,
+            dCore=d_core,
+            dShell=d_shell,
+            minAngle=0,
+            maxAngle=180,
+            angularResolution=step,
+        )
+    else:
+        thetas_rad, SL, SR, _ = ps.ScatteringFunction(
+            m=m_core,
+            wavelength=wavelength,
+            diameter=d_core,
+            minAngle=0,
+            maxAngle=180,
+            angularResolution=step,
+        )
+    if show:
+        fig, axes = plt.subplots(2, 1, figsize=(5, 8), subplot_kw={'projection': 'polar'}, layout='constrained')
+
+        axes[0].plot(thetas_rad, SL, color='royalblue', linewidth=2, label='$|S_1|^2$')
+        axes[0].set_title('Перпендикулярная поляризация $|S_1|^2$', pad=15)
+        axes[0].grid(True, linestyle='--')
+        axes[0].set_thetalim(0, np.pi)
+
+        axes[1].plot(thetas_rad, SR, color='crimson', linewidth=2, label='$|S_2|^2$')
+        axes[1].set_title('Параллельная поляризация $|S_2|^2$', pad=15)
+        axes[1].grid(True, linestyle='--')
+        axes[1].set_thetalim(0, np.pi)
+        plt.show()
+
+    return thetas_rad, SL, SR
+
 
 
 def calculate_extinction_cross_section(mie: Coefficients):
@@ -126,7 +183,9 @@ def plot_scattering_cross_section_normalized_change_lambda():
     wave_steps = np.linspace(100, 10000, 100000)
     refraction_coeffs = water.get_refractive_index(wave_steps)
     extinction_coeffs = water.get_extinction_coefficient(wave_steps)
-
+    print(refraction_coeffs[0], extinction_coeffs[0])
+    print(np.max(extinction_coeffs[:-1] - extinction_coeffs[1:]))
+    print(np.max(refraction_coeffs[:-1] - refraction_coeffs[1:]))
     n_vals = refraction_coeffs + 1j * extinction_coeffs
     n_medium = 1.0 + 0.0j
     radius = 1*1e-6
@@ -185,3 +244,51 @@ def plot_extinction_cross_section_normalized_change_lambda():
     plt.title('Зависимость эффективности экстинкции Ми от длины падающей волны на водяную каплю')
     plt.savefig('results/extinction_efficiency_lambda_var.png')
     plt.show()
+
+
+def plot_scattering_cross_section_normalized_change_lambda_outer_library():
+    water = ri.RefractiveIndexMaterial(shelf='main', book='H2O', page='Segelstein')
+    wave_steps = np.linspace(100, 10000, 10000)
+    
+    refraction_coeffs = water.get_refractive_index(wave_steps)
+    extinction_coeffs = water.get_extinction_coefficient(wave_steps)
+
+    n_vals = refraction_coeffs + 1j * extinction_coeffs
+    
+    radius_nm = 1000.0
+    diameter_nm = 2 * radius_nm
+    n_medium = 1.0
+
+    q_sca = np.zeros_like(wave_steps, dtype=float)
+    for i, (wl, m_particle) in enumerate(zip(wave_steps, n_vals)):
+        _, qsca_val, _, _, _, _, _ = ps.MieQ(
+            m_particle, 
+            wl, 
+            diameter_nm, 
+            nMedium=n_medium
+        )
+        q_sca[i] = qsca_val
+
+    plt.figure(figsize=(9, 5))
+    
+    inv_lambda = 1.0 / (wave_steps * 0.001)
+    
+    plt.plot(inv_lambda, q_sca, label='$Q_{sca}$ (PyMieScatt)', color='crimson', linewidth=1.5)
+    plt.xlabel('Волновое число $1 / \\lambda$ (мкм$^{-1}$)')
+    plt.ylabel('Эффективность рассеяния $Q_{sca}$')
+    plt.title('Зависимость эффективности рассеяния Ми от $1/\\lambda$ для водяной капли ($R = 1$ мкм)')
+    plt.grid(True, linestyle='--', alpha=0.7)
+    plt.legend()
+    
+    plt.show()
+
+
+def calculate_radar_cross_section(mie):
+    a, b = mie.get_ab()
+    k = mie.k_.real
+    n = np.arange(1, len(a) + 1)
+
+    summ = np.sum((2 * n + 1) * (-1) ** n * (a - b))
+    rcs = (np.pi / k ** 2) * np.absolute(summ) ** 2
+
+    return rcs
