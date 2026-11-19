@@ -3,7 +3,7 @@ import scipy.special
 
 
 class CoefficientsWithLayer:
-    def __init__(self, n_medium: complex, n_particle: complex, n_layer: complex, lmbda: float, a: float, b: float):
+    def __init__(self, n_medium: complex, n_particle: complex, n_layer: complex, lmbda: float, a: float, b: float, ideal=False):
         """
         Инициализирует класс вычисления коэффициентов
 
@@ -26,6 +26,7 @@ class CoefficientsWithLayer:
         self.x_ = self.k_ * a
         self.y_ = self.k_ * b
         self.nmax_ = 1
+        self.ideal_ = ideal
 
         x = max(self.x_.real, self.y_.real)
         if x <= 8:
@@ -34,6 +35,16 @@ class CoefficientsWithLayer:
             self.nmax_ = int(np.ceil(x + 4.05 * x ** (1/3) + 2))
         else:
             self.nmax_ = int(np.ceil(x + 4 * x ** (1/3) + 2))
+
+    @classmethod
+    def from_params(cls, params, ideal=False):
+        n_medium = params["n_medium"]
+        n_particle = params["n_particle"]
+        n_layer = np.sqrt(1 - params["k"] ** 2)
+        lmbda = params["l"]
+        r = params["r"]
+        thickness = params["thickness"]
+        return CoefficientsWithLayer(n_medium, n_particle, n_layer, lmbda, r, r + thickness, ideal)
 
     def psi(self, ro: complex):
         """
@@ -46,7 +57,7 @@ class CoefficientsWithLayer:
     def psi_derivative(self, ro: complex):
     
         n_row = np.arange(0, self.nmax_ + 1)
-        return self.psi(ro) + ro * scipy.special.spherical_jn(n_row, ro, derivative=True)
+        return scipy.special.spherical_jn(n_row, ro) + ro * scipy.special.spherical_jn(n_row, ro, derivative=True)
     
     def _spherical_hankel1_range(self, ro: complex):
         """Сферическая функция Ханкеля 1-го рода порядка n от аргумента z."""
@@ -90,6 +101,11 @@ class CoefficientsWithLayer:
 
         return psi * num / denom
     
+    def A_ideal_metal(self):
+        m2x = self.x_ * self.m2_
+
+        return self.psi_derivative(m2x) / self.hi_derivative(m2x)
+    
     def B(self):
         m2x = self.x_ * self.m2_
         m1x = self.x_ * self.m1_
@@ -99,18 +115,31 @@ class CoefficientsWithLayer:
 
         return psi * num / denom
     
+    def B_ideal_metal(self):
+        m2x = self.x_ * self.m2_
+
+        return self.psi(m2x) / self.hi(m2x)
+    
     def D_waved(self):
         m2y = self.y_ * self.m2_
+        if not self.ideal_:
+            A = self.A()
+        else:
+            A = self.A_ideal_metal()
         
-        num = self.D(m2y) - self.A() * self.hi_derivative(m2y) / self.psi(m2y)
-        denom = 1 - self.A() * self.hi(m2y) / self.psi(m2y)
+        num = self.D(m2y) - A * self.hi_derivative(m2y) / self.psi(m2y)
+        denom = 1 - A * self.hi(m2y) / self.psi(m2y)
         return num / denom
     
     def G_waved(self):
         m2y = self.y_ * self.m2_
+        if not self.ideal_:
+            B = self.B()
+        else:
+            B = self.B_ideal_metal()
 
-        num = self.D(m2y) - self.B() * self.hi_derivative(m2y) / self.psi(m2y)
-        denom = 1 - self.B() * self.hi(m2y) / self.psi(m2y)
+        num = self.D(m2y) - B * self.hi_derivative(m2y) / self.psi(m2y)
+        denom = 1 - B * self.hi(m2y) / self.psi(m2y)
         return num / denom
     
     def coefficient_a(self):
@@ -134,6 +163,12 @@ class CoefficientsWithLayer:
         return num / denom
     
     def get_ab(self):
+        if self.ideal_ and np.isclose(self.a_, self.b_):
+            y = self.y_
+            a = (self.psi_derivative(y) / self.ksi_derivative(y))[1:]
+            b = (self.psi(y) / self.ksi(y))[1:]
+            return a, b
+        
         a = self.coefficient_a()
         b = self.coefficient_b()
         return a, b
