@@ -8,6 +8,7 @@ import PyMieScatt as ps
 
 
 from coefficients import *
+from coefficients_with_layer import *
 from harmonics import *
 
 
@@ -32,10 +33,24 @@ def find_pi_and_tau_functions(n_max: int, theta: float):
     return pi_funcs, tau_funcs
 
 
+def calculate_s1_and_s2(mie: Coefficients, theta=180):
+    theta_rad = np.radians(theta)
+    coeffs_a, coeffs_b = mie.get_ab()
+    nmax = mie.nmax_
+
+    n = np.arange(1, nmax + 1)
+    coeff = (2 * n + 1) / n / (n + 1)
+    pi_funcs, tau_funcs = find_pi_and_tau_functions(nmax, theta_rad)
+    s1 = np.sum(coeff * (coeffs_a * pi_funcs[1:] + coeffs_b * tau_funcs[1:]))
+    s2 = np.sum(coeff * (coeffs_b * pi_funcs[1:] + coeffs_a * tau_funcs[1:]))
+
+    return s1, s2
+
+
 def intensity_by_angle_theta(mie: Coefficients, show = True):
     coeffs_a, coeffs_b = mie.get_ab()
     nmax = mie.nmax_
-    thetas = np.linspace(0, 180, 79)
+    thetas = np.linspace(0, 180, 80)
 
     s1 = np.zeros_like(thetas, dtype=complex)
     s2 = np.zeros_like(thetas, dtype=complex)
@@ -292,3 +307,44 @@ def calculate_radar_cross_section(mie):
     rcs = (np.pi / k ** 2) * np.absolute(summ) ** 2
 
     return rcs
+
+def calculate_bistatic_rcs(mie, theta=180, fi=0):
+    s1, s2 = calculate_s1_and_s2(mie, theta)
+    fi_rad = np.radians(fi)
+    k = mie.k_.real
+
+    s1_abs = np.absolute(s1)
+    s2_abs = np.absolute(s2)
+
+    angle_rcs = 4 * np.pi / k ** 2 * (s1_abs ** 2 * np.sin(fi_rad) ** 2 + s2_abs ** 2 * np.cos(fi_rad) ** 2)
+
+    return angle_rcs
+
+
+def plot_extinction_cross_section_normalized_change_lambda_plasma(params, lambdas, normalized=True):
+    radius = params["r"]
+
+    x_vals = np.zeros_like(lambdas)
+    c_ext = np.zeros_like(lambdas)
+
+    for i, lmbda in enumerate(lambdas):
+        params["l"] = lmbda
+        mie = CoefficientsWithLayer.from_params(params, ideal=True)
+        x_vals[i] = mie.x_
+        c_ext[i] = calculate_extinction_cross_section(mie)
+
+    plt.figure(figsize=(8, 5))
+    if normalized:
+        q_ext = c_ext / np.pi / (radius ** 2)
+        plt.plot(x_vals, q_ext, label='$Q_{ext}$', color='crimson')
+        # plt.xlabel('Параметр $1 / \lambda$')
+        plt.ylabel('Эффективность экстинкции $Q_{ext}$')
+        # plt.yscale('log')
+        plt.title('Зависимость эффективности экстинкции Ми от длины падающей волны на шар плазмы')
+    else:
+        plt.plot(x_vals, c_ext, label='$C_{ext}$', color='crimson')
+        plt.ylabel('Сечение экстинкции $C_{ext}$')
+        plt.title('Зависимость сечения экстинкции Ми от длины падающей волны на шар плазмы')
+    plt.xlabel('Параметр размера $x = 2\pi n_{med} a / \lambda$')
+    plt.grid(True, linestyle='--')
+    plt.show()
